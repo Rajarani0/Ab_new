@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SMC PRO - Real Demand & Supply</title>
+<link rel="manifest" href="data:application/manifest+json,{\"name\":\"SMC PRO\",\"short_name\":\"SMC\",\"start_url\":\".\",\"display\":\"standalone\",\"background_color\":\"#000\",\"theme_color\":\"#00ff9d\",\"icons\":[{\"src\":\"data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2280%22>₿</text></svg>\",\"sizes\":\"any\"}]}">
+<style>
+    body { margin:0; padding:20px; background:#000; color:#fff; font-family:Arial; text-align:center; min-height:100vh; }
+    h1 { color:#00ff9d; font-size:2.8rem; text-shadow:0 0 20px #00ff9d; }
+    .zone { padding:20px; margin:20px auto; max-width:500px; background:rgba(0,255,157,0.1); border-radius:15px; border:2px solid #00ff9d; }
+    #price { font-size:3rem; color:#0f0; margin:15px; }
+    #signal { padding:20px; font-size:1.6rem; font-weight:bold; border-radius:15px; min-height:70px; }
+    .buy { background:#003300; color:#00ff9d; border:3px solid #00ff9d; box-shadow:0 0 30px #00ff9d; }
+    .sell { background:#330000; color:#ff3366; border:3px solid #ff3366; box-shadow:0 0 30px #ff3366; }
+    .wait { background:#333; color:#fff; }
+    .btn { padding:15px 40px; background:#00ff9d; color:#000; border:none; border-radius:50px; font-size:1.3rem; margin:20px; cursor:pointer; }
+    .btn:hover { background:#00cc77; transform:scale(1.05); }
+    .info { margin:20px; padding:15px; background:rgba(255,255,255,0.05); border-radius:10px; font-size:0.95rem; }
+</style>
+</head>
+<body>
+<h1>SMC PRO V1</h1>
+<div id="price">Loading BTC Price...</div>
+<div class="zone">
+    <div id="signal" class="wait">Scanning Demand & Supply Zones...</div>
+    <button class="btn" onclick="checkNow()">CHECK NOW</button>
+</div>
+<div class="info">
+    Strategy: Real Demand/Supply Zones + Volume Thrust + Mitigation Block<br>
+    Timeframe: 15m / 1h | Signal: Only High Probability Setups
+</div>
+
+<script>
+// === CONFIG (APNA TELEGRAM DAAL DO) ===
+const BOT_TOKEN = '8595804085:AAGV9gVZqZ5FEmWNxveeEQnpgBL64hmH8wo';        // Apna bot token
+const CHAT_ID = '-1003329096261';                 // Apna channel/group ID
+let lastSignalTime = 0;
+const COOLDOWN = 30 * 60 * 1000; // 30 min cooldown (real strategy mein zyada signals nahi aate)
+
+async function sendTelegram(msg) {
+    if (!BOT_TOKEN.includes(':')) return;
+    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage?chat_id=${CHAT_ID}&text=${encodeURIComponent(msg)}&parse_mode=HTML`);
+}
+
+async function getCandles() {
+    const res = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=300');
+    const data = await res.json();
+    return data.map(c => ({
+        time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: +c[5]
+    }));
+}
+
+// === Real Demand & Supply Detection ===
+function findZones(candles) {
+    const zones = { demand: [], supply: [] };
+    for(let i = 5; i < candies.length - 5; i++) {
+        const c = candles[i];
+        // Strong Bullish Thrust Candle (Demand)
+        if (c.close > c.open && (c.close - c.open) > 2*(c.high - c.low)*0.7 && c.volume > candles[i-1].volume * 1.8) {
+            if (candles.slice(i+1, i+6).every(x => x.low > c.low)) {
+                zones.demand.push({ price: c.low, strength: c.volume, time: c.time });
+            }
+        }
+        // Strong Bearish Thrust Candle (Supply)
+        if (c.close < c.open && (c.open - c.close) > 2*(c.high - c.low)*0.7 && c.volume > candles[i-1].volume * 1.8) {
+            if (candles.slice(i+1, i+6).every(x => x.high < c.high)) {
+                zones.supply.push({ price: c.high, strength: c.volume, time: c.time });
+            }
+        }
+    }
+    return zones;
+}
+
+// === Main Logic ===
+async function checkSetup() {
+    const candles = await getCandles();
+    const current = candles[candles.length-1];
+    const price = current.close.toFixed(2);
+    document.getElementById('price').innerHTML = `BTC: $${price}`;
+
+    const zones = findZones(candles);
+    const recentDemand = zones.demand.sort((a,b)=>b.time-a.time)[0];
+    const recentSupply = zones.supply.sort((a,b)=>b.time-a.time)[0];
+
+    const now = Date.now();
+    const signalEl = document.getElementById('signal');
+
+    // BUY Setup: Price retest strong demand + volume thrust + bullish close
+    if (recentDemand && 
+        Math.abs(price - recentDemand.price) < 300 && 
+        current.volume > candles[candles.length-2].volume * 2 &&
+        current.close > current.open) {
+
+        if (now - lastSignalTime > COOLDOWN) {
+            const tp = (current.close + 1800).toFixed(0);
+            const sl = (recentDemand.price - 400).toFixed(0);
+            const msg = `LONG SIGNAL\n` +
+                        `Entry: ~$${price}\n` +
+                        `TP: $${tp} (+1800)\n` +
+                        `SL: $${sl}\n` +
+                        `Zone: Fresh Demand Retest + Thrust\n` +
+                        `Time: ${new Date().toLocaleString()}`;
+            sendTelegram(msg);
+            signalEl.innerHTML = "STRONG BUY - Demand Retest + Thrust!";
+            signalEl.className = "buy";
+            lastSignalTime = now;
+        } else {
+            signalEl.innerHTML = "BUY Setup Valid - Cooldown Active";
+            signalEl.className = "buy";
+        }
+        return;
+    }
+
+    // SELL Setup
+    if (recentSupply && 
+        Math.abs(price - recentSupply.price) < 300 && 
+        current.volume > candles[candles.length-2].volume * 2 &&
+        current.close < current.open) {
+
+        if (now - lastSignalTime > COOLDOWN) {
+            const tp = (current.close - 1800).toFixed(0);
+            const sl = (recentSupply.price + 400).toFixed(0);
+            const msg = `SHORT SIGNAL\n` +
+                        `Entry: ~$${price}\n` +
+                        `TP: $${tp} (-1800)\n` +
+                        `SL: $${sl}\n` +
+                        `Zone: Fresh Supply Retest + Thrust\n` +
+                        `Time: ${new Date().toLocaleString()}`;
+            sendTelegram(msg);
+            signalEl.innerHTML = "STRONG SELL - Supply Retest + Thrust!";
+            signalEl.className = "sell";
+            lastSignalTime = now;
+        } else {
+            signalEl.innerHTML = "SELL Setup Valid - Cooldown Active";
+            signalEl.className = "sell";
+        }
+        return;
+    }
+
+    signalEl.innerHTML = "Waiting for High Probability Setup...";
+    signalEl.className = "wait";
+}
+
+function checkNow() { checkSetup(); }
+
+// Live Price
+new WebSocket('wss://stream.binance.com:9443/ws/btcusdt@trade').onmessage = (e) => {
+    const p = JSON.parse(e.data).p;
+    document.getElementById('price').innerHTML = `BTC: $${parseFloat(p).toFixed(2)}`;
+};
+
+// Auto check every 3 min
+checkSetup();
+setInterval(checkSetup, 3*60*1000);
+
+</script>
+</body>
+</html>
